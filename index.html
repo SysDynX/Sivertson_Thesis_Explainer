@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UAS Prediction Explained</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: newspaper graphics desk explaining a thesis, calm and exact
+   IDEA: a tracking plot from the observer's scope, annotated like a news graphic
+   PICTURE: one aircraft path, a dropout, a tiny KF ellipse that misses and a huge UBB ellipse that holds
+   COLOUR and TYPE: pale pink ground, teal = Kalman filter, claret = UBB; Libre Franklin 800 + 400
+   LAYOUT: finding as headline, picture beneath, then short sections with tap-to-define terms */
+:root{color-scheme:light dark;--bg:light-dark(#ffe3dc,#1c1512);--card:light-dark(#fff4f0,#271d19);--ink:light-dark(#1a1817,#f3e9e4);--mut:light-dark(#5b514d,#b9aaa3);--kf:light-dark(#0d7680,#3fb6bf);--ub:light-dark(#990f3d,#e0567f);--rule:light-dark(#e9c3b8,#3e302a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 "Libre Franklin",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}.wrap{max-width:760px;margin:0 auto}
+h1,h2{font-weight:800;line-height:1.08;text-wrap:balance;margin:0 0 .5em}h1{font-size:clamp(30px,5vw,46px)}h2{font-size:clamp(23px,3vw,30px);margin-top:1.6em}
+p{margin:0 0 1em}.mut{color:var(--mut);font-size:14px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.t{all:unset;cursor:pointer;text-decoration:underline;text-decoration-thickness:1.5px;text-underline-offset:3px;text-decoration-color:var(--kf);border-radius:3px}
+.t:hover{background:color-mix(in srgb,var(--kf) 14%,transparent)}.t:focus-visible{outline:2px solid var(--kf);outline-offset:2px}
+.t[aria-expanded=true]{background:color-mix(in srgb,var(--kf) 20%,transparent);text-decoration-style:solid}
+.def{margin:.2em 0 1em;padding:12px 14px;background:var(--card);border-left:4px solid var(--kf);border-radius:0 8px 8px 0;font-size:15.5px;line-height:1.55;animation:in .18s ease-out}
+.def .def{margin:10px 0 2px 14px;border-left-color:var(--ub)}.def .def .def{border-left-color:var(--mut);background:color-mix(in srgb,var(--card) 70%,var(--bg))}
+.def-h{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-weight:600;margin-bottom:3px}
+.x{all:unset;cursor:pointer;color:var(--mut);font-size:20px;line-height:1;padding:2px 8px;border-radius:4px}.x:focus-visible{outline:2px solid var(--kf)}
+@keyframes in{from{opacity:0;transform:translateY(-4px)}}
+.hint{display:inline-block;font-size:14px;color:var(--mut);border:1px dashed var(--rule);padding:4px 10px;border-radius:20px;margin-bottom:14px}
+</style>
+<header class="band" style="padding-bottom:12px"><div class="wrap">
+<p class="mut" style="margin-bottom:8px">Sivertson, M.S. Systems Engineering thesis, University of North Dakota, December 2026</p>
+<h1>A small region that's often wrong, or a huge one that's always right</h1>
+<p>This thesis asks how well an outside tracker can predict where an <button class="t" data-k="uas">autonomous drone</button> will be when it loses sight of it. It compares the classic <button class="t" data-k="kf">Kalman filter</button> with <button class="t" data-k="ubb">unknown-but-bounded estimation</button> and finds that neither wins outright. The better choice depends on how big a search area you can tolerate and how far ahead you need to look.</p>
+<span class="hint">Tap any underlined term for a definition; tap again to close it.</span>
+</div></header>
+
+<style>
+.figw{max-width:1000px;margin:0 auto;padding:0 max(5vw,16px)}
+.fig{background:var(--card);border-radius:12px;padding:8px}.fig svg{display:block;width:100%;height:auto}
+.fig text{font:600 21px "Libre Franklin",sans-serif}.leg{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;color:var(--mut);margin:10px 4px 0}
+.leg i{display:inline-block;width:14px;height:14px;border-radius:50%;vertical-align:-2px;margin-right:6px}
+</style>
+<section class="figw" aria-label="Diagram of a tracking dropout">
+<div class="fig">
+<svg viewBox="0 0 900 430" role="img" aria-label="Aircraft path with a ten-second dropout. The Kalman filter's small ellipse misses the turning aircraft; the UBB ellipse is far larger and contains it.">
+<ellipse cx="610" cy="215" rx="270" ry="190" fill="var(--ub)" fill-opacity=".09" stroke="var(--ub)" stroke-width="3" stroke-dasharray="10 7"/>
+<rect x="340" y="20" width="260" height="390" fill="var(--rule)" opacity=".35"/>
+<text x="352" y="50" fill="var(--mut)">No observations</text>
+<path d="M40 330 C140 300 240 270 340 240" fill="none" stroke="var(--ink)" stroke-width="3"/>
+<g fill="var(--ink)"><circle cx="70" cy="321" r="6"/><circle cx="130" cy="303" r="6"/><circle cx="190" cy="285" r="6"/><circle cx="250" cy="267" r="6"/><circle cx="310" cy="249" r="6"/></g>
+<path d="M340 240 C430 214 500 160 560 105 S650 60 700 70" fill="none" stroke="var(--ink)" stroke-width="3" stroke-dasharray="3 7" stroke-linecap="round"/>
+<path d="M340 240 L640 155" stroke="var(--kf)" stroke-width="3" stroke-dasharray="12 8"/>
+<ellipse cx="640" cy="155" rx="44" ry="30" fill="var(--kf)" fill-opacity=".18" stroke="var(--kf)" stroke-width="3"/>
+<path d="M700 70 l-22 -6 l8 10 l-8 10z" fill="var(--ink)"/>
+<text x="712" y="64" fill="var(--ink)">Actual aircraft</text>
+<text x="676" y="200" fill="var(--kf)">KF region</text>
+<text x="660" y="380" fill="var(--ub)">UBB region</text>
+<text x="40" y="370" fill="var(--mut)">Last seen</text>
+</svg>
+</div>
+<div class="leg"><span><i style="background:var(--ink)"></i>Observed positions</span><span><i style="background:var(--kf)"></i>Kalman filter guess and region</span><span><i style="background:var(--ub)"></i>Unknown-but-bounded region</span><span>Schematic, not to scale (the real UBB region was about 16 times wider)</span></div>
+</section>
+
+<main class="band"><div class="wrap">
+<h2>The problem</h2>
+<p>Picture a ground station watching a drone it doesn't control. It sees only where the aircraft is, never what the aircraft intends to do next, so it is acting as an <button class="t" data-k="observer">external observer</button>. When the signal drops out for a few seconds, the tracker has to guess where the drone has gone. That guess comes in two parts: a best estimate of position and a region describing how wrong that estimate might be. The thesis treats these as separate questions, because a sharp guess with a misleading region can be worse than a vague but honest one.</p>
+
+<h2>Two ways to describe uncertainty</h2>
+<p>The <button class="t" data-k="kf">Kalman filter</button> describes uncertainty with probabilities. Its region is a <button class="t" data-k="cov">covariance</button> ellipsoid that should contain the true position a known percentage of the time. The <button class="t" data-k="ubb">unknown-but-bounded</button> estimator makes no probability claims at all. It assumes the drone's unexpected accelerations stay within hard <button class="t" data-k="bounds">limits</button> and tracks every position the aircraft could possibly reach under those limits.</p>
+<p>To keep the contest fair, both estimators share one <button class="t" data-k="cv">constant-velocity motion model</button> and receive exactly the same position measurements.</p>
+
+<h2>The experiment</h2>
+<p>Sivertson used recorded flights from a public <button class="t" data-k="dataset">fixed-wing telemetry dataset</button>, calibrating on 20 flights and testing on 60 others. In each test flight he cut the observations for 2, 5 or 10 seconds, producing 540 <button class="t" data-k="dropout">observation dropouts</button> in total, and then compared each prediction with the <button class="t" data-k="ref">recorded trajectory</button>. He scored both methods on point accuracy, <button class="t" data-k="contain">containment</button>, region size, <button class="t" data-k="joint">joint usefulness</button> and computing time, and ran additional controlled scenarios in <button class="t" data-k="vensim">Vensim</button> to test hard turns, violated bounds and sensor noise.</p>
+</div></main>
+
+<style>
+.res{background:var(--card);border-radius:12px;padding:18px clamp(14px,3vw,24px);margin:6px 0 10px}
+.row{display:grid;grid-template-columns:minmax(0,11em) minmax(0,1fr);gap:4px 14px;align-items:center;padding:10px 0;border-top:1px solid var(--rule)}
+.row:first-of-type{border-top:0}.lab{font-weight:600;font-size:15px}
+.bar{display:flex;align-items:center;gap:8px;font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bar b{display:block;height:12px;border-radius:6px;flex:none}.bars{display:grid;gap:5px}
+@media(max-width:560px){.row{grid-template-columns:1fr}}
+.stackb{display:flex;height:30px;border-radius:6px;overflow:hidden;margin:8px 0 6px}.stackb span{display:grid;place-items:center;color:#fff;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden}
+</style>
+<section class="band" style="padding-top:0"><div class="wrap">
+<h2 style="margin-top:0">What happened in a 10-second dropout</h2>
+<div class="res" id="res"></div>
+<p class="mut">These are means across the 60 test flights. The size figure is the <button class="t" data-k="semiaxis">maximum semiaxis</button>, and usefulness uses an illustrative 100 m limit.</p>
+
+<p>The headline numbers tell two different stories of failure. The Kalman filter's region stays small, but it held the aircraft only 71.6% of the time at ten seconds, well below the 97.1% its own math promises (its <button class="t" data-k="coverage">nominal coverage</button>). When the drone turned while unobserved, the error grew and the region didn't. Raising the filter's <button class="t" data-k="q">process noise</button> lifted containment to 83.7% but never restored the promised level.</p>
+<p>The UBB estimator never lost the aircraft, but its region grew past 100 m within a median of two seconds and ended about 1.5 km across. Its point guess was slightly better, 3.9 m (5.3%) closer on average and backed by <button class="t" data-k="paired">paired statistical tests</button>. That edge vanished, however, once synthetic <button class="t" data-k="noise">measurement noise</button> was added.</p>
+
+<h2>Why is the UBB region so big?</h2>
+<p>A <button class="t" data-k="decomp">decomposition</button> of the region's size showed that it isn't mostly a side effect of the <button class="t" data-k="ellipsoid">ellipsoid</button> math. Most of it comes from how much acceleration the bounds allow.</p>
+<div class="stackb" role="img" aria-label="Acceleration bounds 74.9 percent, onset uncertainty 16.0 percent, ellipsoidal approximation 9.1 percent">
+<span style="width:74.9%;background:var(--ub)">Acceleration bounds 74.9%</span><span style="width:16%;background:var(--kf)">16%</span><span style="width:9.1%;background:var(--mut)">9%</span></div>
+<p class="mut">Claret: allowed accelerations. Teal: uncertainty already present when the dropout began. Grey: extra slack from the ellipsoid approximation.</p>
+<p>Shrinking the bound matrix <button class="t" data-k="w">W</button> to 1% of its calibrated size cut the region by 79.8% without losing containment. Even so, none of the 49 UBB settings tested beat the Kalman filter's 71.4% joint usefulness at 100 m. Tightening the bounds too far also backfires. When a 5 m/s² pull-up exceeded them, the UBB region lost the aircraft and then began <button class="t" data-k="reject">rejecting corrections</button> after the signal returned.</p>
+
+<h2>The bottom line</h2>
+<p>If you need a tight search area of about 100 m, ten seconds out, the Kalman filter is more useful, because the UBB estimator's guarantee costs too much space. If you can live with a 500 m area at two to five seconds, the UBB estimator is the better fit: it met that size limit in every scenario and kept the aircraft every time, whereas the Kalman filter held it only 83.8% and 76.4% of the time. UBB also ran about 1.84 times slower, though that figure depends on this particular implementation.</p>
+<p>The broader lesson is that accuracy, containment and region size each mislead on their own, so a tracker should be judged on all three against the job it must do. As a next step, the thesis points to <button class="t" data-k="imm">maneuver-adaptive filters</button> and to bounds that respect real aircraft physics.</p>
+
+<h2>Limits to keep in mind</h2>
+<p>All of the data came from a single dataset, and the "truth" was the aircraft's own navigation estimate rather than independent ground truth. Both estimators were also started with a recorded velocity that a real outside tracker wouldn't have. The reduced UBB bounds were tested on the same flights used to choose them, and the Kalman filter's settings were explored far less thoroughly. The containment figures therefore don't amount to a guarantee for either method.</p>
+<p class="mut" style="margin-top:2em">Explainer based on the thesis "Predicting Autonomous UAS Trajectories Under Uncertainty: Point Estimation Versus Unknown-But-Bounded Estimation."</p>
+</div></section>
+
+<script>
+{
+const D={
+uas:["Unmanned aircraft system (UAS)","A drone together with its ground control and data links. In this thesis the aircraft are fixed-wing drones flying preset routes on their own, so no pilot's inputs are available to the {{observer|tracker}}."],
+observer:["External observer","A tracking system outside the aircraft, such as a ground radar or sensor network. It sees position measurements only and knows nothing of the drone's commands, intended turns or mission."],
+kf:["Kalman filter (KF)","A recursive estimator published by Rudolf Kalman in 1960 and used on Apollo. It alternates a {{pred|prediction step}} with a {{upd|measurement update}}, and alongside its best guess it carries a {{cov|covariance}} that describes the uncertainty as a {{gauss|Gaussian}} spread."],
+pred:["Prediction step","The filter pushes its estimate forward in time using the motion model and widens its uncertainty to match. During a {{dropout|dropout}}, this step is all that runs."],
+upd:["Measurement update","When a new position arrives, the filter blends it with the prediction, weighting each by how trustworthy it is. This pulls the estimate back toward reality and shrinks the uncertainty."],
+cov:["Covariance","A small matrix describing how large the errors are likely to be in each direction and how they relate. Drawn in 3-D, it becomes an {{ellipsoid|ellipsoid}} around the best guess."],
+gauss:["Gaussian (normal) distribution","The bell curve. If errors really are Gaussian, an ellipsoid of a chosen size contains the truth a predictable share of the time, which is its {{coverage|coverage}}."],
+coverage:["Nominal coverage","The containment rate the filter's math promises if its assumptions hold, about 97.1% here. Actual containment came out far lower because unseen maneuvers broke the assumptions."],
+q:["Process-noise covariance (Q)","The Kalman filter's built-in assumption about how hard the aircraft might accelerate unexpectedly. Larger Q makes the region grow faster, which improves containment but hurts {{loc|localization}}."],
+loc:["Spatial localization","Whether the predicted region is small enough to act on. The thesis uses an illustrative test: the longest radius ({{semiaxis|maximum semiaxis}}) must be no more than 100 m."],
+ubb:["Unknown-but-bounded (UBB) estimation","Also called set-membership estimation. Instead of probabilities, it assumes unknown disturbances and sensor errors stay inside hard {{bounds|bounds}}, and it tracks the {{feas|feasible set}} of every state consistent with those limits, approximated by an {{ellipsoid|ellipsoid}}. The approach traces back to work by Fred Schweppe."],
+bounds:["Disturbance bounds","Hard limits on the unknown accelerations, calibrated here from 20 recorded flights and encoded in a shape matrix {{w|W}}. If the aircraft really stays inside them, the region is guaranteed to contain it."],
+w:["W, the acceleration-bound matrix","Sets the size and shape of the accelerations UBB treats as possible. Multiplying it by 0.01 allows far less acceleration and gives a much smaller region, but if real maneuvers exceed it, containment can fail and corrections may be {{reject|rejected}}."],
+feas:["Feasible (reachable) set","Every position and velocity the aircraft could have, given the model, the measurements so far and the bounds. Its exact shape is hard to compute, which is why an enclosing {{ellipsoid|ellipsoid}} is used instead."],
+ellipsoid:["Ellipsoid","A 3-D egg shape that is cheap to compute and update. Wrapping a complicated set inside one adds some slack, called {{cons|conservatism}}."],
+cons:["Conservatism","Extra region size beyond what the assumptions strictly require. It keeps the guarantee safe but makes the region less informative."],
+semiaxis:["Maximum principal semiaxis","The longest radius of the uncertainty ellipsoid, used as its size. At ten seconds it averaged about 95 m for the KF and about 1,561 m for UBB."],
+cv:["Constant-velocity model","Assumes the aircraft keeps flying straight at a steady speed, tracking six numbers: position and velocity along three axes. Turns, climbs and speed changes are treated as unknown {{acc|acceleration disturbances}}."],
+acc:["Acceleration disturbances","The model's name for everything it can't foresee, such as maneuvers or gusts. The KF treats them as random noise ({{q|Q}}), while UBB treats them as bounded by {{w|W}}."],
+dataset:["Fixed-Wing UAS Telemetry Benchmark","A public dataset by García Gascón containing 240 autonomous flights over two circuits, with position, velocity and other telemetry. Its positions serve as the {{ref|reference trajectory}}."],
+ref:["Reference trajectory","The recorded flight path used as the answer key. It comes from the drone's onboard navigation rather than independent measurement, so it is treated as a reference, not exact ground truth."],
+dropout:["Observation dropout","A deliberate gap of 2, 5 or 10 seconds with no measurements. The estimators must run {{open|open-loop}} until the signal returns."],
+open:["Open-loop prediction","Projecting forward with no new measurements to correct course. Any error in the starting velocity, or any unseen turn, accumulates unchecked."],
+contain:["Empirical containment","The share of time steps in which the recorded aircraft position actually fell inside the predicted region."],
+joint:["Joint usefulness","The share of time steps in which the region both contains the aircraft and is small enough under the {{loc|100 m localization test}}. It captures being right and being useful at once."],
+paired:["Paired statistical comparison","Both estimators are run on the same flight and the difference is measured, which removes flight-to-flight variation. UBB won 43 of 60 flights, and the result held after a {{bonf|Bonferroni adjustment}}."],
+bonf:["Bonferroni adjustment","A stricter significance threshold applied when running several tests, so that one lucky result isn't mistaken for a real effect."],
+noise:["Synthetic measurement noise","Random position error of about 0.7 m per axis added in the {{vensim|Vensim}} tests. Under it, UBB's mean error was 86.0 m against the KF's 78.9 m, and its spread was 4.5 times larger, likely because UBB follows each noisy point closely and so mis-estimates velocity."],
+vensim:["Vensim","A {{sd|system dynamics}} simulation tool. The thesis rebuilt both estimators in it and ran 25 controlled scenarios, including hard turns, bound violations and noise."],
+sd:["System dynamics","A modeling approach built on stocks, flows and feedback loops, often used to explore how a system behaves over time under different scenarios."],
+decomp:["Reachable-set decomposition","Splits the final UBB region size into three sources: uncertainty already present when the dropout began (16.0%), the allowed accelerations (74.9%) and extra {{cons|conservatism}} from the ellipsoid approximation (9.1%)."],
+reject:["Rejected corrections","When the bounds are too tight for what the aircraft actually did, the UBB update formula breaks down because a scaling factor turns nonpositive. The estimator then discards the measurement. In one test, 200 corrections were rejected, so the tracker never recovered during the simulated interval."],
+imm:["Interacting multiple model (IMM)","A tracker that runs several motion models at once, such as straight flight and turning, and shifts weight among them as the aircraft maneuvers. It is one way to keep the {{kf|Kalman filter}}'s region honest during turns."]
+};
+const esc=s=>s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fmt=s=>esc(s).replace(/\{\{(\w+)\|([^}]+)\}\}/g,(m,k,t)=>`<button class="t" data-k="${k}" aria-expanded="false">${t}</button>`);
+document.querySelectorAll('.t').forEach(b=>b.setAttribute('aria-expanded','false'));
+function open(btn){
+  const e=D[btn.dataset.k];if(!e)return;
+  const d=document.createElement('div');d.className='def';d.setAttribute('role','note');
+  d.innerHTML=`<div class="def-h"><span>${esc(e[0])}</span><button class="x" aria-label="Close definition">×</button></div><div class="def-body">${fmt(e[1])}</div>`;
+  d._btn=btn;btn._def=d;btn.setAttribute('aria-expanded','true');
+  const body=btn.closest('.def-body');
+  if(body){body.parentElement.appendChild(d);}
+  else{let a=btn.closest('p,li,.res,.stackb')||btn.parentElement;while(a.nextElementSibling&&a.nextElementSibling.classList.contains('def'))a=a.nextElementSibling;a.after(d);}
+}
+function close(btn){const d=btn._def;if(!d)return;d.querySelectorAll('.t').forEach(t=>{t._def=null});d.remove();btn._def=null;btn.setAttribute('aria-expanded','false');}
+document.addEventListener('click',ev=>{
+  const x=ev.target.closest('.x');if(x){const d=x.closest('.def');close(d._btn);d._btn.focus();return;}
+  const t=ev.target.closest('.t');if(!t)return;
+  t._def&&t._def.isConnected?close(t):open(t);
+});
+const R=[
+ ["Mean endpoint error","m",74.6,70.7,80,v=>v.toFixed(1)+" m"],
+ ["Containment","%",71.6,100,100,v=>v+"%"],
+ ["Region size (max semiaxis)","m",95,1561,1561,v=>v.toLocaleString()+" m"],
+ ["Joint usefulness at 100 m","%",71.4,19.0,100,v=>v+"%"],
+ ["Compute time (relative)","x",1,1.84,2,v=>v+"×"]
+];
+document.getElementById('res').innerHTML=R.map(([l,u,k,b,m,f])=>`<div class="row"><div class="lab">${l}</div><div class="bars"><div class="bar"><b style="width:${Math.max(2,k/m*75)}%;background:var(--kf)"></b>KF ${f(k)}</div><div class="bar"><b style="width:${Math.max(2,b/m*75)}%;background:var(--ub)"></b>UBB ${f(b)}</div></div></div>`).join('');
+}
+</script>
+</body>
+</html>
